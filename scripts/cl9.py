@@ -418,7 +418,10 @@ def get_cl9() -> bool: # --cl9
     before_backup_path = LOCAL_SCRIPTS_BU_DIR / datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     before_backup_path.mkdir(parents=True, exist_ok=True)
 
-    shutil.copytree(LOCAL_MAIN_DIR, before_backup_path, dirs_exist_ok=True)  # Copies everything
+    shutil.copytree(
+        LOCAL_MAIN_DIR, before_backup_path, dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns(".sep_rust_build", "_sep_rust"),
+    )
     print("Current backup taken")
 
     print("\n[init] Fetching program archive from S3 ...")
@@ -430,18 +433,25 @@ def get_cl9() -> bool: # --cl9
         _extract_tgz_bytes_to_dir(tgz, tmpd) # updated too to handle Path
         managed_roots = _sync_manifest_roots(tmpd)
 
-        print("[init] Cleaning managed roots in target directory:", ", ".join(managed_roots))
-        _purge_selected_entries(LOCAL_MAIN_DIR, managed_roots)
+        # Use the same lock as build_rust.py, including when cl9.py runs standalone.
+        rust_build_dir = LOCAL_MAIN_DIR / ".sep_rust_build"
+        rust_build_dir.mkdir(exist_ok=True)
+        with (rust_build_dir / "install.lock").open("a") as lock:
+            if os.name == "posix":
+                import fcntl
 
-        # Copy all extracted contents into main_path
-        for src in tmpd.iterdir():
-            if src.name == ".cl9_sync_manifest.json":
-                continue
-            dst = LOCAL_MAIN_DIR / src.name
-            if src.is_dir():
-                shutil.copytree(src, dst, dirs_exist_ok=True)
-            else:
-                shutil.copy2(src, dst)
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            print("[init] Cleaning managed roots in target directory:", ", ".join(managed_roots))
+            _purge_selected_entries(LOCAL_MAIN_DIR, managed_roots)
+
+            for src in tmpd.iterdir():
+                if src.name == ".cl9_sync_manifest.json":
+                    continue
+                dst = LOCAL_MAIN_DIR / src.name
+                if src.is_dir():
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(src, dst)
 
 
     restore_so_files(tmp_so_files)
